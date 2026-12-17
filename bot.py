@@ -5,7 +5,8 @@ import os, json, time, re
 from datetime import datetime, date
 
 # ================== تنظیمات ==================
-BOT_TOKEN = "توکا"
+import os
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = 6781919269
 CONFIG_FILE = "config.json"
 STATS_FILE = "stats.json"
