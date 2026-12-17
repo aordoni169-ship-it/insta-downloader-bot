@@ -1,11 +1,11 @@
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import yt_dlp
+import instaloader
 import os, json, time, re
 from datetime import datetime, date
 
 # ================== تنظیمات ==================
-import os
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = 6781919269
 CONFIG_FILE = "config.json"
@@ -61,12 +61,11 @@ stats = load_json(STATS_FILE, {
     "today_downloads": 0,
     "today_date": str(date.today()),
     "bandwidth_mb": 0,
-    "user_downloads": {}  # {user_id: {"date": "...", "count": n}}
+    "user_downloads": {}
 })
 
-users = load_json(USERS_FILE, {})  # {user_id: {"first_name": ..., "username": ..., "joined": ...}}
+users = load_json(USERS_FILE, {})
 
-# ریست آمار روزانه در صورت تغییر تاریخ
 if stats.get("today_date") != str(date.today()):
     stats["today_date"] = str(date.today())
     stats["today_users"] = []
@@ -181,8 +180,7 @@ def send_welcome(message):
 @bot.message_handler(commands=['help'])
 def send_help(message):
     uid = message.from_user.id
-    if is_banned(uid):
-        return
+    if is_banned(uid): return
     if not is_user_joined(uid):
         bot.reply_to(message, "⚠️ برای استفاده از ربات ابتدا باید عضو کانال‌های ما بشی!", reply_markup=get_join_keyboard())
         return
@@ -200,7 +198,6 @@ def admin_panel(message):
 def callback_handler(call):
     uid = call.from_user.id
 
-    # --- کاربر عادی ---
     if call.data == "check_join":
         if is_user_joined(uid):
             bot.answer_callback_query(call.id, "✅ عضویت تایید شد!")
@@ -213,7 +210,6 @@ def callback_handler(call):
         bot.answer_callback_query(call.id, "⛔️ فقط ادمین!", show_alert=True)
         return
 
-    # --- ادمین ---
     if call.data == "close_admin":
         bot.delete_message(call.message.chat.id, call.message.message_id)
         bot.answer_callback_query(call.id)
@@ -225,7 +221,6 @@ def callback_handler(call):
         return
 
     if call.data == "admin_stats":
-        ud = stats.get("user_downloads", {})
         text = f"📊 **آمار لحظه‌ای ربات**\n\n👥 کل کاربران: {stats['total_users']}\n👤 کاربران امروز: {len(stats['today_users'])}\n📥 کل دانلودها: {stats['total_downloads']}\n📥 دانلود امروز: {stats['today_downloads']}\n📶 پهنای باند مصرفی: {round(stats['bandwidth_mb'], 2)} MB\n⭐️ کاربران VIP: {len(config['vip_users'])}\n🚫 کاربران بن‌شده: {len(config['banned_users'])}\n🔢 محدودیت روزانه: {config['daily_limit']}\n\n🕒 تاریخ: {stats['today_date']}"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
@@ -239,18 +234,14 @@ def callback_handler(call):
             vip = "⭐️" if is_vip(uid_s) else ""
             ban = "🚫" if is_banned(uid_s) else ""
             text += f"{i}. {name} | @{uname if uname else 'بدون‌یوزر'} | `{uid_s}` {vip}{ban}\n"
-        text += "\n💡 برای VIP/بن کردن، آیدی عددی رو تو بخش مربوطه بفرست."
         bot.edit_message_text(text[:4096], call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
         return
 
     if call.data == "admin_vip":
         text = "⭐️ **مدیریت کاربران VIP**\n\n"
-        if config["vip_users"]:
-            text += "VIPهای فعلی:\n" + "\n".join([f"• `{x}`" for x in config["vip_users"]])
-        else:
-            text += "هیچ کاربر VIP ثبت نشده!"
-        text += "\n\n➕ برای افزودن VIP، آیدی عددی رو بفرست.\n➖ برای حذف، با کامند `/removevip آیدی` استفاده کن."
+        text += "VIPهای فعلی:\n" + "\n".join([f"• `{x}`" for x in config["vip_users"]]) if config["vip_users"] else "هیچ کاربر VIP ثبت نشده!"
+        text += "\n\n➕ آیدی عددی رو بفرست."
         user_states[uid] = "ADD_VIP"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
@@ -258,11 +249,8 @@ def callback_handler(call):
 
     if call.data == "admin_ban":
         text = "🚫 **مدیریت کاربران بن‌شده**\n\n"
-        if config["banned_users"]:
-            text += "بن‌شده‌های فعلی:\n" + "\n".join([f"• `{x}`" for x in config["banned_users"]])
-        else:
-            text += "هیچ کاربری بن نشده!"
-        text += "\n\n➕ برای بن کردن، آیدی عددی رو بفرست.\n➖ برای آنبن، با کامند `/unban آیدی` استفاده کن."
+        text += "بن‌شده‌های فعلی:\n" + "\n".join([f"• `{x}`" for x in config["banned_users"]]) if config["banned_users"] else "هیچ کاربری بن نشده!"
+        text += "\n\n➕ آیدی عددی رو بفرست."
         user_states[uid] = "ADD_BAN"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
@@ -270,40 +258,40 @@ def callback_handler(call):
 
     if call.data == "admin_broadcast":
         user_states[uid] = "BROADCAST"
-        bot.edit_message_text("📢 **پیام همگانی**\n\nلطفاً متن پیام خود را بفرست تا برای همه کاربران ارسال شود:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("📢 **پیام همگانی**\n\nمتن پیام رو بفرست:", call.message.chat.id, call.message.message_id)
         bot.answer_callback_query(call.id)
         return
 
     if call.data == "admin_ad":
-        text = f"💬 **تنظیم تبلیغ**\n\nمتن فعلی تبلیغ:\n`{config['ad_text']}`\n\nوضعیت: {'✅ فعال' if config['ad_enabled'] else '❌ غیرفعال'}\n\n✏️ برای تغییر متن تبلیغ، متن جدید رو بفرست:"
+        text = f"💬 **تنظیم تبلیغ**\n\nمتن فعلی:\n`{config['ad_text']}`\n\n✏️ متن جدید رو بفرست:"
         user_states[uid] = "EDIT_AD"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")))
         bot.answer_callback_query(call.id)
         return
 
     if call.data == "admin_settings":
-        bot.edit_message_text("⚙️ **تنظیمات پویا**\n\n", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
+        bot.edit_message_text("⚙️ **تنظیمات پویا**", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
         return
 
     if call.data == "set_limit":
         user_states[uid] = "SET_LIMIT"
-        bot.edit_message_text("🔢 لطفاً عدد جدید محدودیت روزانه دانلود برای کاربران رایگان رو بفرست (مثلاً 5):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("🔢 عدد جدید محدودیت روزانه:", call.message.chat.id, call.message.message_id)
         bot.answer_callback_query(call.id)
         return
 
     if call.data == "toggle_download":
         config["download_enabled"] = not config["download_enabled"]
         save_all()
-        bot.edit_message_text("⚙️ **تنظیمات پویا**\n\n", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
-        bot.answer_callback_query(call.id, f"وضعیت دانلود: {'فعال' if config['download_enabled'] else 'غیرفعال'}")
+        bot.edit_message_text("⚙️ **تنظیمات پویا**", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
+        bot.answer_callback_query(call.id, f"دانلود: {'فعال' if config['download_enabled'] else 'غیرفعال'}")
         return
 
     if call.data == "toggle_ad":
         config["ad_enabled"] = not config["ad_enabled"]
         save_all()
-        bot.edit_message_text("⚙️ **تنظیمات پویا**\n\n", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
-        bot.answer_callback_query(call.id, f"وضعیت تبلیغ: {'فعال' if config['ad_enabled'] else 'غیرفعال'}")
+        bot.edit_message_text("⚙️ **تنظیمات پویا**", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
+        bot.answer_callback_query(call.id, f"تبلیغ: {'فعال' if config['ad_enabled'] else 'غیرفعال'}")
         return
 
     if call.data == "manage_channels":
@@ -313,7 +301,7 @@ def callback_handler(call):
     if call.data == "add_channel":
         bot.answer_callback_query(call.id)
         user_states[uid] = "ADD_CHANNEL"
-        bot.send_message(call.message.chat.id, "📢 لطفاً یوزرنیم کانال/گروه رو بدون @ بفرست (مثلاً: mychannel):")
+        bot.send_message(call.message.chat.id, "📢 یوزرنیم کانال/گروه بدون @:")
         return
 
     if call.data.startswith("del_channel_"):
@@ -330,7 +318,7 @@ def show_manage_channels(call):
     for ch in config["required_channels"]:
         markup.add(InlineKeyboardButton(f"❌ حذف @{ch}", callback_data=f"del_channel_{ch}"))
     markup.add(InlineKeyboardButton("➕ افزودن کانال جدید", callback_data="add_channel"))
-    markup.add(InlineKeyboardButton("🔙 بازگشت به پنل", callback_data="admin_panel"))
+    markup.add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel"))
     text = "📢 کانال‌های عضویت اجباری:\n\n"
     text += "هیچ کانالی ثبت نشده!" if not config["required_channels"] else "\n".join([f"• @{ch}" for ch in config["required_channels"]])
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
@@ -354,103 +342,115 @@ def handle_states(message):
         user_states.pop(uid, None)
 
     elif state == "ADD_VIP":
-        if text.isdigit():
-            if text not in [str(x) for x in config["vip_users"]]:
-                config["vip_users"].append(text)
-                save_all()
-                bot.reply_to(message, f"⭐️ کاربر `{text}` به VIP اضافه شد. (بدون محدودیت و تبلیغ)")
-            else:
-                bot.reply_to(message, "قبلاً VIP بوده.")
+        if text.isdigit() and text not in [str(x) for x in config["vip_users"]]:
+            config["vip_users"].append(text)
+            save_all()
+            bot.reply_to(message, f"⭐️ VIP اضافه شد.")
         else:
-            bot.reply_to(message, "❌ آیدی عددی معتبر بفرست.")
+            bot.reply_to(message, "❌ نامعتبر یا تکراری.")
         user_states.pop(uid, None)
 
     elif state == "ADD_BAN":
-        if text.isdigit():
-            if text not in [str(x) for x in config["banned_users"]]:
-                config["banned_users"].append(text)
-                save_all()
-                bot.reply_to(message, f"🚫 کاربر `{text}` بن شد.")
-            else:
-                bot.reply_to(message, "قبلاً بن شده.")
+        if text.isdigit() and text not in [str(x) for x in config["banned_users"]]:
+            config["banned_users"].append(text)
+            save_all()
+            bot.reply_to(message, f"🚫 بن شد.")
         else:
-            bot.reply_to(message, "❌ آیدی عددی معتبر بفرست.")
+            bot.reply_to(message, "❌ نامعتبر یا تکراری.")
         user_states.pop(uid, None)
 
     elif state == "BROADCAST":
-        sent = 0
-        failed = 0
+        sent, failed = 0, 0
         for user_id in list(users.keys()):
             try:
                 bot.send_message(int(user_id), f"📢 **پیام همگانی:**\n\n{text}", parse_mode="Markdown")
                 sent += 1
-                time.sleep(0.05)
             except:
                 failed += 1
-        bot.reply_to(message, f"✅ پیام همگانی ارسال شد!\n📤 موفق: {sent}\n❌ ناموفق: {failed}")
+        bot.reply_to(message, f"✅ ارسال شد! موفق: {sent} | ناموفق: {failed}")
         user_states.pop(uid, None)
 
     elif state == "EDIT_AD":
         config["ad_text"] = text
         save_all()
-        bot.reply_to(message, "✅ متن تبلیغ تغییر کرد.")
+        bot.reply_to(message, "✅ تبلیغ تغییر کرد.")
         user_states.pop(uid, None)
 
     elif state == "SET_LIMIT":
         if text.isdigit():
             config["daily_limit"] = int(text)
             save_all()
-            bot.reply_to(message, f"✅ محدودیت روزانه روی {text} تنظیم شد.")
+            bot.reply_to(message, f"✅ محدودیت: {text}")
         else:
             bot.reply_to(message, "❌ عدد معتبر بفرست.")
         user_states.pop(uid, None)
 
-# ---------- کامندهای VIP/UNBAN ----------
 @bot.message_handler(commands=['removevip'])
 def remove_vip(message):
     if not is_admin(message.from_user.id): return
     parts = message.text.split()
-    if len(parts) > 1 and parts[1].isdigit():
-        if parts[1] in [str(x) for x in config["vip_users"]]:
-            config["vip_users"] = [x for x in config["vip_users"] if str(x) != parts[1]]
-            save_all()
-            bot.reply_to(message, f"❌ VIP کاربر `{parts[1]}` حذف شد.")
-        else:
-            bot.reply_to(message, "این کاربر VIP نبود.")
-    else:
-        bot.reply_to(message, "استفاده: /removevip آیدی_عددی")
+    if len(parts) > 1 and parts[1].isdigit() and parts[1] in [str(x) for x in config["vip_users"]]:
+        config["vip_users"] = [x for x in config["vip_users"] if str(x) != parts[1]]
+        save_all()
+        bot.reply_to(message, f"❌ VIP حذف شد.")
 
 @bot.message_handler(commands=['unban'])
 def unban_user(message):
     if not is_admin(message.from_user.id): return
     parts = message.text.split()
-    if len(parts) > 1 and parts[1].isdigit():
-        if parts[1] in [str(x) for x in config["banned_users"]]:
-            config["banned_users"] = [x for x in config["banned_users"] if str(x) != parts[1]]
-            save_all()
-            bot.reply_to(message, f"✅ کاربر `{parts[1]}` آنبن شد.")
-        else:
-            bot.reply_to(message, "این کاربر بن نبود.")
-    else:
-        bot.reply_to(message, "استفاده: /unban آیدی_عددی")
+    if len(parts) > 1 and parts[1].isdigit() and parts[1] in [str(x) for x in config["banned_users"]]:
+        config["banned_users"] = [x for x in config["banned_users"] if str(x) != parts[1]]
+        save_all()
+        bot.reply_to(message, f"✅ آنبن شد.")
 
-# ---------- دانلود موشکی ----------
+# ---------- دانلود موشکی (سرعت فوق‌العاده) ----------
 def download_media_fast(url):
+    os.makedirs('downloads', exist_ok=True)
+    
+    # اول برای اینستاگرام از Instaloader (سریع و مطمئن)
+    if "instagram.com" in url or "instagr.am" in url:
+        try:
+            L = instaloader.Instaloader(
+                download_pictures=True,
+                download_videos=True,
+                download_video_thumbnails=False,
+                save_metadata=False,
+                compress_json=False,
+                post_metadata_txt_pattern=''
+            )
+            L.dirname_pattern = 'downloads'
+            match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
+            if match:
+                shortcode = match.group(1)
+                post = instaloader.Post.from_shortcode(L.context, shortcode)
+                L.download_post(post, target='downloads')
+                caption = post.caption or ""
+                # پیدا کردن سریع‌ترین فایل دانلود شده
+                files = sorted(
+                    [os.path.join('downloads', f) for f in os.listdir('downloads')
+                     if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))],
+                    key=os.path.getmtime, reverse=True
+                )
+                if files:
+                    return files[0], caption
+        except Exception as e:
+            print(f"Instaloader error: {e}")
+
+    # یوتیوب/تیک‌تاک/بقیه با yt-dlp و سرعت موازی ۳۲ تکه
     ydl_opts = {
         'outtmpl': 'downloads/%(id)s.%(ext)s',
         'quiet': True,
         'no_warnings': True,
         'format': 'worst[ext=mp4]/worst[ext=mp4][height<=360]/best[ext=mp4][height<=480]',
-        'socket_timeout': 8,
+        'socket_timeout': 10,
         'retries': 1,
         'fragment_retries': 1,
-        'concurrent_fragment_downloads': 16,
+        'concurrent_fragment_downloads': 32,  # ۳۲ تکه همزمان!
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
-        'http_headers': {'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
+        'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
     }
-    os.makedirs('downloads', exist_ok=True)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         caption = info.get('description', '') or info.get('title', '')
@@ -470,26 +470,23 @@ def handle_link(message):
     uid = message.from_user.id
     if uid in user_states: return
 
-    if is_banned(uid):
-        return
+    if is_banned(uid): return
 
     if not is_user_joined(uid):
         bot.reply_to(message, "⚠️ برای دانلود ابتدا باید عضو کانال‌ها بشی!", reply_markup=get_join_keyboard())
         return
 
     if not config.get("download_enabled", True):
-        bot.reply_to(message, "⛔️ قابلیت دانلود موقتاً غیرفعال شده!")
+        bot.reply_to(message, "⛔️ دانلود موقتاً غیرفعال شده!")
         return
 
-    # محدودیت روزانه برای غیر VIP/ادمین
     if not is_admin(uid) and not is_vip(uid):
-        c = get_daily_count(uid)
-        if c >= config["daily_limit"]:
-            bot.reply_to(message, f"⛔️ محدودیت روزانه شما ({config['daily_limit']}) تموم شده!\n⭐️ برای دانلود نامحدود، از ادمین اشتراک VIP بگیرید.")
+        if get_daily_count(uid) >= config["daily_limit"]:
+            bot.reply_to(message, f"⛔️ محدودیت روزانه ({config['daily_limit']}) تموم شد!\n⭐️ برای نامحدود، VIP بگیرید.")
             return
 
     url = URL_PATTERN.search(message.text).group(0)
-    msg = bot.reply_to(message, "⏳ در حال پردازش لینک... لطفاً صبر کن.")
+    msg = bot.reply_to(message, "⏳ در حال پردازش...")
 
     try:
         file_path, caption = download_media_fast(url)
@@ -507,7 +504,6 @@ def handle_link(message):
         stats["today_downloads"] += 1
         save_json(STATS_FILE, stats)
 
-        # ارسال فایل
         if ext in ['.mp4', '.mov', '.mkv', '.webm']:
             with open(file_path, 'rb') as v:
                 bot.send_video(message.chat.id, v, caption=caption, supports_streaming=True, timeout=180)
@@ -521,7 +517,6 @@ def handle_link(message):
             with open(file_path, 'rb') as d:
                 bot.send_document(message.chat.id, d, caption=caption, timeout=180)
 
-        # تبلیغ برای غیر VIP
         if config.get("ad_enabled") and not is_vip(uid) and not is_admin(uid):
             try:
                 bot.send_message(message.chat.id, "📢 " + config["ad_text"])
@@ -543,5 +538,5 @@ if __name__ == "__main__":
         try:
             bot.polling(none_stop=True, timeout=60, long_polling_timeout=60)
         except Exception as e:
-            print(f"⚠️ قطع شد، در حال راه‌اندازی مجدد... خطا: {e}")
+            print(f"⚠️ قطع شد، راه‌اندازی مجدد... خطا: {e}")
             time.sleep(5)
