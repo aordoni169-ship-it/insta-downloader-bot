@@ -2,6 +2,7 @@ import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import yt_dlp
 import instaloader
+import requests
 import os, json, time, re, uuid, shutil
 from datetime import datetime, date
 from concurrent.futures import ThreadPoolExecutor
@@ -477,7 +478,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (سرعت فوق‌العاده + عکس/آهنگ + دیباگ) ----------
+# ---------- دانلود موشکی (با API رایگان واسط) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -487,9 +488,42 @@ def get_format_string():
 def download_media_fast(url, audio_only=False):
     temp_dir = f"downloads/{uuid.uuid4().hex}"
     os.makedirs(temp_dir, exist_ok=True)
-    print(f"🔍 temp_dir: {temp_dir}", flush=True)
     match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
     shortcode = match.group(1) if match else ""
+
+    # ---------- روش اول: API رایگان SnapInsta (بدون لاگین) ----------
+    if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
+        try:
+            api_url = "https://snapinsta.app/api/ajaxSearch"
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'Origin': 'https://snapinsta.app',
+                'Referer': 'https://snapinsta.app/'
+            }
+            data = {'q': url, 't': 'media', 'lang': 'en'}
+            r = requests.post(api_url, headers=headers, data=data, timeout=30)
+            if r.status_code == 200:
+                result = r.json()
+                if result.get("status") == "ok":
+                    html = result.get("data", "")
+                    video_links = re.findall(r'href="(https://[^"]+\.mp4[^"]*)"', html)
+                    image_links = re.findall(r'href="(https://[^"]+\.(?:jpg|jpeg|webp)[^"]*)"', html)
+                    caption_match = re.search(r'<p[^>]*>([^<]+)</p>', html)
+                    caption = caption_match.group(1) if caption_match else ""
+                    
+                    link = video_links[0] if video_links else (image_links[0] if image_links else None)
+                    if link:
+                        ext = ".mp4" if ".mp4" in link else ".jpg"
+                        file_path = os.path.join(temp_dir, f"{shortcode or 'media'}{ext}")
+                        file_r = requests.get(link, timeout=60, stream=True, headers={'User-Agent': headers['User-Agent']})
+                        with open(file_path, 'wb') as f:
+                            for chunk in file_r.iter_content(1024 * 64):
+                                f.write(chunk)
+                        if os.path.exists(file_path) and os.path.getsize(file_path) > 0:
+                            return file_path, caption, shortcode, temp_dir
+        except Exception as e:
+            print(f"SnapInsta API error: {e}", flush=True)
 
     # ---------- آهنگ ----------
     if audio_only:
@@ -505,7 +539,6 @@ def download_media_fast(url, audio_only=False):
             }],
             'socket_timeout': 15,
             'retries': 5,
-            'concurrent_fragment_downloads': 32,
             'noplaylist': True,
             'nocheckcertificate': True,
             'geo_bypass': True,
@@ -520,65 +553,11 @@ def download_media_fast(url, audio_only=False):
             if os.path.exists(mp3_file):
                 return mp3_file, caption, shortcode, temp_dir
             files = os.listdir(temp_dir)
-            print(f"🔍 files in temp_dir (audio): {files}", flush=True)
             if files:
                 return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
             return None, caption, shortcode, temp_dir
 
-    # ---------- اینستاگرام: اول yt-dlp ----------
-    if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
-        ydl_opts = {
-            'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
-            'quiet': True,
-            'no_warnings': True,
-            'format': get_format_string(),
-            'socket_timeout': 15,
-            'retries': 3,
-            'fragment_retries': 3,
-            'concurrent_fragment_downloads': 32,
-            'noplaylist': True,
-            'nocheckcertificate': True,
-            'geo_bypass': True,
-            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
-        }
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                caption = info.get('description', '') or info.get('title', '')
-                filename = ydl.prepare_filename(info)
-                print(f"🔍 yt-dlp filename: {filename}, exists: {os.path.exists(filename)}", flush=True)
-                if not os.path.exists(filename):
-                    files = os.listdir(temp_dir)
-                    print(f"🔍 files in temp_dir (insta yt-dlp): {files}", flush=True)
-                    if files:
-                        filename = os.path.join(temp_dir, files[-1])
-                if os.path.exists(filename):
-                    return filename, caption, shortcode, temp_dir
-        except Exception as e:
-            print(f"yt-dlp insta error: {e}", flush=True)
-
-        # اگه yt-dlp جواب نداد (عکس یا no video)
-        for attempt in range(2):
-            try:
-                L = get_instaloader()
-                if shortcode:
-                    post = instaloader.Post.from_shortcode(L.context, shortcode)
-                    L.download_post(post, target=temp_dir)
-                    caption = post.caption or ""
-                    files = [
-                        os.path.join(temp_dir, f) for f in os.listdir(temp_dir)
-                        if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))
-                    ]
-                    print(f"🔍 files in temp_dir (instaloader): {files}", flush=True)
-                    if files:
-                        files.sort(key=os.path.getmtime, reverse=True)
-                        return files[0], caption, shortcode, temp_dir
-            except Exception as e:
-                print(f"Instaloader attempt {attempt+1} error: {e}", flush=True)
-                time.sleep(1)
-        return None, "", shortcode, temp_dir
-
-    # ---------- بقیه پلتفرم‌ها ----------
+    # ---------- بقیه پلتفرم‌ها: yt-dlp ----------
     ydl_opts = {
         'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
         'quiet': True,
@@ -598,10 +577,8 @@ def download_media_fast(url, audio_only=False):
             info = ydl.extract_info(url, download=True)
             caption = info.get('description', '') or info.get('title', '')
             filename = ydl.prepare_filename(info)
-            print(f"🔍 yt-dlp filename (other): {filename}, exists: {os.path.exists(filename)}", flush=True)
             if not os.path.exists(filename):
                 files = os.listdir(temp_dir)
-                print(f"🔍 files in temp_dir (other): {files}", flush=True)
                 if files:
                     filename = os.path.join(temp_dir, files[-1])
                 else:
@@ -617,7 +594,6 @@ def process_link_download(chat_id, url, uid, msg_id):
     try:
         file_path, caption, shortcode, temp_dir = download_media_fast(url)
         if not file_path or not os.path.exists(file_path):
-            print(f"❌ file_path={file_path}, exists={os.path.exists(file_path) if file_path else False}", flush=True)
             bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
             return
         ext = os.path.splitext(file_path)[1].lower()
@@ -664,7 +640,6 @@ def process_audio_download(chat_id, url, shortcode, uid):
     try:
         file_path, caption, _, temp_dir = download_media_fast(url, audio_only=True)
         if not file_path or not os.path.exists(file_path):
-            print(f"❌ audio file_path={file_path}, exists={os.path.exists(file_path) if file_path else False}", flush=True)
             bot.send_message(chat_id, "❌ نتونستم آهنگ رو استخراج کنم.")
             return
         with open(file_path, 'rb') as a:
