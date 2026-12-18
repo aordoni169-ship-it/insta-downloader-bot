@@ -10,8 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 # ================== تنظیمات ==================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = 6781919269
-IG_USERNAME = os.environ.get("IG_USERNAME", "")
-IG_PASSWORD = os.environ.get("IG_PASSWORD", "")
 
 CONFIG_FILE = "config.json"
 STATS_FILE = "stats.json"
@@ -22,28 +20,6 @@ bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
 audio_urls = {}
 executor = ThreadPoolExecutor(max_workers=10)
-
-# ---------- اینستالودر با لاگین ----------
-L_context = None
-def get_instaloader():
-    global L_context
-    if L_context is None:
-        L = instaloader.Instaloader(
-            download_pictures=True,
-            download_videos=True,
-            download_video_thumbnails=False,
-            save_metadata=False,
-            compress_json=False,
-            post_metadata_txt_pattern=''
-        )
-        if IG_USERNAME and IG_PASSWORD:
-            try:
-                L.login(IG_USERNAME, IG_PASSWORD)
-                print("✅ Instaloader logged in successfully", flush=True)
-            except Exception as e:
-                print(f"❌ Instaloader login error: {e}", flush=True)
-        L_context = L
-    return L_context
 
 def load_json(path, default):
     if not os.path.exists(path):
@@ -478,7 +454,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (با API رایگان واسط) ----------
+# ---------- دانلود ساده و مطمئن (بدون API واسط) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -491,92 +467,62 @@ def download_media_fast(url, audio_only=False):
     match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
     shortcode = match.group(1) if match else ""
 
-    # ---------- روش اول: API رایگان SnapInsta (بدون لاگین) ----------
+    # ---------- اینستاگرام: فقط Instaloader (بدون لاگین) ----------
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
         try:
-            api_url = "https://snapinsta.app/api/ajaxSearch"
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
-                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                'Origin': 'https://snapinsta.app',
-                'Referer': 'https://snapinsta.app/'
-            }
-            data = {'q': url, 't': 'media', 'lang': 'en'}
-            r = requests.post(api_url, headers=headers, data=data, timeout=30)
-            if r.status_code == 200:
-                result = r.json()
-                if result.get("status") == "ok":
-                    html = result.get("data", "")
-                    video_links = re.findall(r'href="(https://[^"]+\.mp4[^"]*)"', html)
-                    image_links = re.findall(r'href="(https://[^"]+\.(?:jpg|jpeg|webp)[^"]*)"', html)
-                    caption_match = re.search(r'<p[^>]*>([^<]+)</p>', html)
-                    caption = caption_match.group(1) if caption_match else ""
-                    
-                    link = video_links[0] if video_links else (image_links[0] if image_links else None)
-                    if link:
-                        ext = ".mp4" if ".mp4" in link else ".jpg"
-                        file_path = os.path.join(temp_dir, f"{shortcode or 'media'}{ext}")
-                        file_r = requests.get(link, timeout=60, stream=True, headers={'User-Agent': headers['User-Agent']})
-                        with open(file_path, 'wb') as f:
-                            for chunk in file_r.iter_content(1024 * 64):
-                                f.write(chunk)
-                        if os.path.exists(file_path) and os.path.getsize(file_path) > 0:
-                            return file_path, caption, shortcode, temp_dir
+            L = instaloader.Instaloader(
+                download_pictures=True,
+                download_videos=True,
+                download_video_thumbnails=False,
+                save_metadata=False,
+                compress_json=False,
+                post_metadata_txt_pattern=''
+            )
+            if shortcode:
+                post = instaloader.Post.from_shortcode(L.context, shortcode)
+                L.download_post(post, target=temp_dir)
+                caption = post.caption or ""
+                files = [
+                    os.path.join(temp_dir, f) for f in os.listdir(temp_dir)
+                    if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))
+                ]
+                if files:
+                    files.sort(key=os.path.getmtime, reverse=True)
+                    return files[0], caption, shortcode, temp_dir
         except Exception as e:
-            print(f"SnapInsta API error: {e}", flush=True)
+            print(f"Instaloader error: {e}", flush=True)
 
-    # ---------- آهنگ ----------
-    if audio_only:
-        ydl_opts = {
-            'outtmpl': os.path.join(temp_dir, '%(id)s_audio.%(ext)s'),
-            'quiet': True,
-            'no_warnings': True,
-            'format': 'bestaudio/best',
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '192',
-            }],
-            'socket_timeout': 15,
-            'retries': 5,
-            'noplaylist': True,
-            'nocheckcertificate': True,
-            'geo_bypass': True,
-            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            caption = info.get('description', '') or info.get('title', '')
-            filename = ydl.prepare_filename(info)
-            base, _ = os.path.splitext(filename)
-            mp3_file = base + '.mp3'
-            if os.path.exists(mp3_file):
-                return mp3_file, caption, shortcode, temp_dir
-            files = os.listdir(temp_dir)
-            if files:
-                return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
-            return None, caption, shortcode, temp_dir
-
-    # ---------- بقیه پلتفرم‌ها: yt-dlp ----------
+    # ---------- آهنگ یا بقیه: yt-dlp ----------
     ydl_opts = {
         'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
         'quiet': True,
         'no_warnings': True,
-        'format': get_format_string(),
+        'format': get_format_string() if not audio_only else 'bestaudio/best',
         'socket_timeout': 15,
         'retries': 5,
         'fragment_retries': 5,
-        'concurrent_fragment_downloads': 64,
+        'concurrent_fragment_downloads': 32,
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
         'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
     }
+    if audio_only:
+        ydl_opts['postprocessors'] = [{
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': 'mp3',
+            'preferredquality': '192',
+        }]
+        ydl_opts['outtmpl'] = os.path.join(temp_dir, '%(id)s_audio.%(ext)s')
+
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             caption = info.get('description', '') or info.get('title', '')
             filename = ydl.prepare_filename(info)
+            if audio_only:
+                base, _ = os.path.splitext(filename)
+                filename = base + '.mp3'
             if not os.path.exists(filename):
                 files = os.listdir(temp_dir)
                 if files:
