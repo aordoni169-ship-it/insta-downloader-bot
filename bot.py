@@ -583,8 +583,7 @@ def process_link_download(chat_id, url, uid, msg_id):
 
         bot.delete_message(chat_id, msg_id)
     except Exception as e:
-        print(f"Download error: {e}")
-        bot.edit_message_text("🔴 ❌ خطا در دانلود! لطفاً دوباره تلاش کن.", chat_id, msg_id)
+        bot.edit_message_text(f"🔴 ❌ خطا در دانلود!\n`{str(e)[:200]}`", chat_id, msg_id, parse_mode="Markdown")
 
 def process_audio_download(chat_id, url, shortcode, uid):
     try:
