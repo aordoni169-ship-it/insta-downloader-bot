@@ -154,7 +154,7 @@ def register_user(user):
     if user.id not in stats["today_users"]:
         stats["today_users"].append(user.id)
 
-# ---------- کیبوردهای رنگی (شیشه‌ای خفن) ----------
+# ---------- کیبوردهای رنگی ----------
 def get_join_keyboard():
     markup = InlineKeyboardMarkup(row_width=1)
     for ch in config["required_channels"]:
@@ -209,15 +209,15 @@ def send_welcome(message):
     register_user(message.from_user)
 
     if is_banned(user_id):
-        bot.reply_to(message, "🔴 ⛔️ شما از ربات مسدود شده‌اید.")
+        bot.reply_to(message, "⛔️ شما از ربات مسدود شده‌اید.")
         return
 
     if is_admin(user_id):
-        bot.reply_to(message, "🟡 👑 خوش آمدی ادمین عزیز!\n\n" + config["welcome_text"] + "\n\n🛠 برای ورود به پنل مدیریت: /admin")
+        bot.reply_to(message, "👑 خوش آمدی ادمین عزیز!\n\n" + config["welcome_text"] + "\n\n🛠 برای ورود به پنل مدیریت: /admin")
         return
 
     if not is_user_joined(user_id):
-        bot.reply_to(message, "🔴 ⚠️ برای استفاده از ربات ابتدا باید در کانال/گروه‌های ما عضو شوی!\n\n✨ روی دکمه‌های زیر بزن، عضو شو و سپس تایید کن:", reply_markup=get_join_keyboard())
+        bot.reply_to(message, "⚠️ برای استفاده از ربات ابتدا باید در کانال/گروه‌های ما عضو شوی!\n\n✨ روی دکمه‌های زیر بزن، عضو شو و سپس تایید کن:", reply_markup=get_join_keyboard())
     else:
         bot.reply_to(message, config["welcome_text"])
 
@@ -226,14 +226,14 @@ def send_help(message):
     uid = message.from_user.id
     if is_banned(uid): return
     if not is_user_joined(uid):
-        bot.reply_to(message, "🔴 ⚠️ برای استفاده از ربات ابتدا باید عضو کانال‌های ما بشی!", reply_markup=get_join_keyboard())
+        bot.reply_to(message, "⚠️ برای استفاده از ربات ابتدا باید عضو کانال‌های ما بشی!", reply_markup=get_join_keyboard())
         return
     bot.reply_to(message, config["help_text"])
 
 @bot.message_handler(commands=['admin'])
 def admin_panel(message):
     if not is_admin(message.from_user.id):
-        bot.reply_to(message, "🔴 ⛔️ این بخش فقط برای ادمین است.")
+        bot.reply_to(message, "⛔️ این بخش فقط برای ادمین است.")
         return
     bot.reply_to(message, "🛠 **پنل مدیریت ربات**\nیکی از گزینه‌ها رو انتخاب کن:", reply_markup=admin_panel_keyboard(), parse_mode="Markdown")
 
@@ -244,28 +244,28 @@ def callback_handler(call):
 
     if call.data == "check_join":
         if is_user_joined(uid):
-            bot.answer_callback_query(call.id, "🟢 عضویت تایید شد!")
-            bot.edit_message_text("🟢 ✅ عضویت شما تایید شد! می‌توانید از ربات استفاده کنید.\n\n" + config["welcome_text"], call.message.chat.id, call.message.message_id)
+            bot.answer_callback_query(call.id, "✅ عضویت تایید شد!")
+            bot.edit_message_text("✅ عضویت شما تایید شد! می‌توانید از ربات استفاده کنید.\n\n" + config["welcome_text"], call.message.chat.id, call.message.message_id)
         else:
-            bot.answer_callback_query(call.id, "🔴 هنوز عضو نشدی!", show_alert=True)
+            bot.answer_callback_query(call.id, "❌ هنوز عضو نشدی!", show_alert=True)
         return
 
     if call.data.startswith("audio|"):
         if is_banned(uid):
-            bot.answer_callback_query(call.id, "🔴 مسدود هستید!", show_alert=True)
+            bot.answer_callback_query(call.id, "⛔️ مسدود هستید!", show_alert=True)
             return
         if not is_user_joined(uid):
-            bot.answer_callback_query(call.id, "🔴 اول عضو کانال‌ها شوید!", show_alert=True)
+            bot.answer_callback_query(call.id, "⚠️ اول عضو کانال‌ها شوید!", show_alert=True)
             return
         parts = call.data.split("|", 2)
         shortcode, url = parts[1], parts[2]
-        bot.answer_callback_query(call.id, "🟣 در حال استخراج آهنگ...")
-        bot.send_message(call.message.chat.id, "🟣 🎵 در حال دانلود فایل صوتی...")
+        bot.answer_callback_query(call.id, "🎵 در حال استخراج آهنگ...")
+        bot.send_message(call.message.chat.id, "🎵 در حال دانلود فایل صوتی...")
         executor.submit(process_audio_download, call.message.chat.id, url, shortcode, uid)
         return
 
     if not is_admin(uid):
-        bot.answer_callback_query(call.id, "🔴 فقط ادمین!", show_alert=True)
+        bot.answer_callback_query(call.id, "⛔️ فقط ادمین!", show_alert=True)
         return
 
     if call.data == "close_admin":
@@ -347,7 +347,7 @@ def callback_handler(call):
 
     if call.data == "set_limit":
         user_states[uid] = "SET_LIMIT"
-        bot.edit_message_text("🟡 🔢 عدد جدید محدودیت روزانه:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("🔢 عدد جدید محدودیت روزانه:", call.message.chat.id, call.message.message_id)
         bot.answer_callback_query(call.id)
         return
 
@@ -355,14 +355,14 @@ def callback_handler(call):
         config["download_enabled"] = not config["download_enabled"]
         save_all()
         bot.edit_message_text("⚫️ ⚙️ **تنظیمات پویا**", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
-        bot.answer_callback_query(call.id, f"🟢 دانلود: {'فعال' if config['download_enabled'] else 'غیرفعال'}")
+        bot.answer_callback_query(call.id, f"دانلود: {'فعال' if config['download_enabled'] else 'غیرفعال'}")
         return
 
     if call.data == "toggle_ad":
         config["ad_enabled"] = not config["ad_enabled"]
         save_all()
         bot.edit_message_text("⚫️ ⚙️ **تنظیمات پویا**", call.message.chat.id, call.message.message_id, reply_markup=settings_keyboard(), parse_mode="Markdown")
-        bot.answer_callback_query(call.id, f"🟠 تبلیغ: {'فعال' if config['ad_enabled'] else 'غیرفعال'}")
+        bot.answer_callback_query(call.id, f"تبلیغ: {'فعال' if config['ad_enabled'] else 'غیرفعال'}")
         return
 
     if call.data == "manage_channels":
@@ -380,7 +380,7 @@ def callback_handler(call):
         if ch in config["required_channels"]:
             config["required_channels"].remove(ch)
             save_all()
-            bot.answer_callback_query(call.id, f"🔴 @{ch} حذف شد.")
+            bot.answer_callback_query(call.id, f"❌ @{ch} حذف شد.")
         show_manage_channels(call)
         return
 
@@ -407,53 +407,53 @@ def handle_states(message):
         if ch and ch not in config["required_channels"]:
             config["required_channels"].append(ch)
             save_all()
-            bot.reply_to(message, f"🟢 ✅ کانال @{ch} اضافه شد.")
+            bot.reply_to(message, f"✅ کانال @{ch} اضافه شد.")
         else:
-            bot.reply_to(message, "🔴 ❌ نامعتبر یا تکراری.")
+            bot.reply_to(message, "❌ نامعتبر یا تکراری.")
         user_states.pop(uid, None)
 
     elif state == "ADD_VIP":
         if text.isdigit() and text not in [str(x) for x in config["vip_users"]]:
             config["vip_users"].append(text)
             save_all()
-            bot.reply_to(message, f"🟠 ⭐️ VIP اضافه شد.")
+            bot.reply_to(message, f"⭐️ VIP اضافه شد.")
         else:
-            bot.reply_to(message, "🔴 ❌ نامعتبر یا تکراری.")
+            bot.reply_to(message, "❌ نامعتبر یا تکراری.")
         user_states.pop(uid, None)
 
     elif state == "ADD_BAN":
         if text.isdigit() and text not in [str(x) for x in config["banned_users"]]:
             config["banned_users"].append(text)
             save_all()
-            bot.reply_to(message, f"🔴 🚫 بن شد.")
+            bot.reply_to(message, f"🚫 بن شد.")
         else:
-            bot.reply_to(message, "🔴 ❌ نامعتبر یا تکراری.")
+            bot.reply_to(message, "❌ نامعتبر یا تکراری.")
         user_states.pop(uid, None)
 
     elif state == "BROADCAST":
         sent, failed = 0, 0
         for user_id in list(users.keys()):
             try:
-                bot.send_message(int(user_id), f"🟢 📢 **پیام همگانی:**\n\n{text}", parse_mode="Markdown")
+                bot.send_message(int(user_id), f"📢 **پیام همگانی:**\n\n{text}", parse_mode="Markdown")
                 sent += 1
             except:
                 failed += 1
-        bot.reply_to(message, f"🟢 ✅ ارسال شد! موفق: {sent} | ناموفق: {failed}")
+        bot.reply_to(message, f"✅ ارسال شد! موفق: {sent} | ناموفق: {failed}")
         user_states.pop(uid, None)
 
     elif state == "EDIT_AD":
         config["ad_text"] = text
         save_all()
-        bot.reply_to(message, "🟢 ✅ تبلیغ تغییر کرد.")
+        bot.reply_to(message, "✅ تبلیغ تغییر کرد.")
         user_states.pop(uid, None)
 
     elif state == "SET_LIMIT":
         if text.isdigit():
             config["daily_limit"] = int(text)
             save_all()
-            bot.reply_to(message, f"🟢 ✅ محدودیت: {text}")
+            bot.reply_to(message, f"✅ محدودیت: {text}")
         else:
-            bot.reply_to(message, "🔴 ❌ عدد معتبر بفرست.")
+            bot.reply_to(message, "❌ عدد معتبر بفرست.")
         user_states.pop(uid, None)
 
 @bot.message_handler(commands=['removevip'])
@@ -463,7 +463,7 @@ def remove_vip(message):
     if len(parts) > 1 and parts[1].isdigit() and parts[1] in [str(x) for x in config["vip_users"]]:
         config["vip_users"] = [x for x in config["vip_users"] if str(x) != parts[1]]
         save_all()
-        bot.reply_to(message, f"🔴 VIP حذف شد.")
+        bot.reply_to(message, f"❌ VIP حذف شد.")
 
 @bot.message_handler(commands=['unban'])
 def unban_user(message):
@@ -472,9 +472,9 @@ def unban_user(message):
     if len(parts) > 1 and parts[1].isdigit() and parts[1] in [str(x) for x in config["banned_users"]]:
         config["banned_users"] = [x for x in config["banned_users"] if str(x) != parts[1]]
         save_all()
-        bot.reply_to(message, f"🟢 کاربر آنبن شد.")
+        bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی ----------
+# ---------- دانلود موشکی (با Retry هوشمند) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -486,31 +486,36 @@ def download_media_fast(url, audio_only=False):
     match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
     shortcode = match.group(1) if match else ""
 
+    # اول برای اینستاگرام از Instaloader با ۳ بار تلاش مجدد
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
-        try:
-            L = get_instaloader()
-            if shortcode:
-                post = instaloader.Post.from_shortcode(L.context, shortcode)
-                L.download_post(post, target='downloads')
-                caption = post.caption or ""
-                files = sorted(
-                    [os.path.join('downloads', f) for f in os.listdir('downloads')
-                     if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))],
-                    key=os.path.getmtime, reverse=True
-                )
-                if files:
-                    return files[0], caption, shortcode
-        except Exception as e:
-            print(f"Instaloader error: {e}")
+        for attempt in range(3):
+            try:
+                L = get_instaloader()
+                if shortcode:
+                    post = instaloader.Post.from_shortcode(L.context, shortcode)
+                    L.download_post(post, target='downloads')
+                    caption = post.caption or ""
+                    files = sorted(
+                        [os.path.join('downloads', f) for f in os.listdir('downloads')
+                         if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))],
+                        key=os.path.getmtime, reverse=True
+                    )
+                    if files:
+                        return files[0], caption, shortcode
+            except Exception as e:
+                print(f"Instaloader attempt {attempt+1} error: {e}")
+                time.sleep(2)
 
+    # yt-dlp با تلاش مجدد قوی و تکه‌های کمتر برای پایداری
     ydl_opts = {
         'outtmpl': 'downloads/%(id)s.%(ext)s',
         'quiet': True,
         'no_warnings': True,
-        'socket_timeout': 15,
-        'retries': 2,
-        'fragment_retries': 2,
-        'concurrent_fragment_downloads': 32,
+        'socket_timeout': 20,
+        'retries': 5,
+        'fragment_retries': 5,
+        'retry_sleep_functions': {'http': lambda n: 2 ** n},
+        'concurrent_fragment_downloads': 8,
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
@@ -547,7 +552,7 @@ def process_link_download(chat_id, url, uid, msg_id):
     try:
         file_path, caption, shortcode = download_media_fast(url)
         if not file_path or not os.path.exists(file_path):
-            bot.edit_message_text("🔴 ❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
+            bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
             return
         ext = os.path.splitext(file_path)[1].lower()
         if not caption:
@@ -583,19 +588,19 @@ def process_link_download(chat_id, url, uid, msg_id):
 
         bot.delete_message(chat_id, msg_id)
     except Exception as e:
-        bot.edit_message_text(f"🔴 ❌ خطا در دانلود!\n`{str(e)[:200]}`", chat_id, msg_id, parse_mode="Markdown")
+        bot.edit_message_text(f"❌ خطا در دانلود!\n`{str(e)[:200]}`", chat_id, msg_id, parse_mode="Markdown")
 
 def process_audio_download(chat_id, url, shortcode, uid):
     try:
         file_path, caption, _ = download_media_fast(url, audio_only=True)
         if not file_path or not os.path.exists(file_path):
-            bot.send_message(chat_id, "🔴 ❌ نتونستم آهنگ رو استخراج کنم.")
+            bot.send_message(chat_id, "❌ نتونستم آهنگ رو استخراج کنم.")
             return
         with open(file_path, 'rb') as a:
             bot.send_audio(chat_id, a, caption=caption or "🎵 فایل صوتی", timeout=180)
     except Exception as e:
         print(f"Audio error: {e}")
-        bot.send_message(chat_id, "🔴 ❌ خطا در استخراج آهنگ.")
+        bot.send_message(chat_id, "❌ خطا در استخراج آهنگ.")
 
 # ---------- هندل لینک ----------
 URL_PATTERN = re.compile(r'(https?://)?(www\.)?(instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|snapchat\.com|pinterest\.com|x\.com|twitter\.com|threads\.net)/\S+', re.IGNORECASE)
@@ -606,17 +611,17 @@ def handle_link(message):
     if uid in user_states: return
     if is_banned(uid): return
     if not is_user_joined(uid):
-        bot.reply_to(message, "🔴 ⚠️ برای دانلود ابتدا باید عضو کانال‌ها بشی!", reply_markup=get_join_keyboard())
+        bot.reply_to(message, "⚠️ برای دانلود ابتدا باید عضو کانال‌ها بشی!", reply_markup=get_join_keyboard())
         return
     if not config.get("download_enabled", True):
-        bot.reply_to(message, "🔴 ⛔️ دانلود موقتاً غیرفعال شده!")
+        bot.reply_to(message, "⛔️ دانلود موقتاً غیرفعال شده!")
         return
     if not is_admin(uid) and not is_vip(uid):
         if get_daily_count(uid) >= config["daily_limit"]:
-            bot.reply_to(message, f"🔴 ⛔️ محدودیت روزانه ({config['daily_limit']}) تموم شد!\n⭐️ برای نامحدود، VIP بگیرید.")
+            bot.reply_to(message, f"⛔️ محدودیت روزانه ({config['daily_limit']}) تموم شد!\n⭐️ برای نامحدود، VIP بگیرید.")
             return
     url = URL_PATTERN.search(message.text).group(0)
-    msg = bot.reply_to(message, "🟡 ⏳ در حال پردازش...")
+    msg = bot.reply_to(message, "⏳ در حال پردازش...")
     executor.submit(process_link_download, message.chat.id, url, uid, msg.message_id)
 
 # ---------- اجرا ----------
