@@ -20,7 +20,7 @@ USERS_FILE = "users.json"
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
 audio_urls = {}
-executor = ThreadPoolExecutor(max_workers=10)  # ۱۰ دانلود همزمان
+executor = ThreadPoolExecutor(max_workers=10)
 
 # ---------- اینستالودر با لاگین ----------
 L_context = None
@@ -477,7 +477,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (سرعت فوق‌العاده + عکس/آهنگ) ----------
+# ---------- دانلود موشکی (سرعت فوق‌العاده + عکس/آهنگ + دیباگ) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -487,6 +487,7 @@ def get_format_string():
 def download_media_fast(url, audio_only=False):
     temp_dir = f"downloads/{uuid.uuid4().hex}"
     os.makedirs(temp_dir, exist_ok=True)
+    print(f"🔍 temp_dir: {temp_dir}", flush=True)
     match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
     shortcode = match.group(1) if match else ""
 
@@ -519,11 +520,12 @@ def download_media_fast(url, audio_only=False):
             if os.path.exists(mp3_file):
                 return mp3_file, caption, shortcode, temp_dir
             files = os.listdir(temp_dir)
+            print(f"🔍 files in temp_dir (audio): {files}", flush=True)
             if files:
                 return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
             return None, caption, shortcode, temp_dir
 
-    # ---------- اینستاگرام: اول yt-dlp (سریع) ----------
+    # ---------- اینستاگرام: اول yt-dlp ----------
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
         ydl_opts = {
             'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
@@ -544,8 +546,10 @@ def download_media_fast(url, audio_only=False):
                 info = ydl.extract_info(url, download=True)
                 caption = info.get('description', '') or info.get('title', '')
                 filename = ydl.prepare_filename(info)
+                print(f"🔍 yt-dlp filename: {filename}, exists: {os.path.exists(filename)}", flush=True)
                 if not os.path.exists(filename):
                     files = os.listdir(temp_dir)
+                    print(f"🔍 files in temp_dir (insta yt-dlp): {files}", flush=True)
                     if files:
                         filename = os.path.join(temp_dir, files[-1])
                 if os.path.exists(filename):
@@ -553,7 +557,7 @@ def download_media_fast(url, audio_only=False):
         except Exception as e:
             print(f"yt-dlp insta error: {e}", flush=True)
 
-        # اگه yt-dlp جواب نداد (مثلاً عکس بود یا no video)، با Instaloader تلاش کن
+        # اگه yt-dlp جواب نداد (عکس یا no video)
         for attempt in range(2):
             try:
                 L = get_instaloader()
@@ -565,6 +569,7 @@ def download_media_fast(url, audio_only=False):
                         os.path.join(temp_dir, f) for f in os.listdir(temp_dir)
                         if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))
                     ]
+                    print(f"🔍 files in temp_dir (instaloader): {files}", flush=True)
                     if files:
                         files.sort(key=os.path.getmtime, reverse=True)
                         return files[0], caption, shortcode, temp_dir
@@ -593,8 +598,10 @@ def download_media_fast(url, audio_only=False):
             info = ydl.extract_info(url, download=True)
             caption = info.get('description', '') or info.get('title', '')
             filename = ydl.prepare_filename(info)
+            print(f"🔍 yt-dlp filename (other): {filename}, exists: {os.path.exists(filename)}", flush=True)
             if not os.path.exists(filename):
                 files = os.listdir(temp_dir)
+                print(f"🔍 files in temp_dir (other): {files}", flush=True)
                 if files:
                     filename = os.path.join(temp_dir, files[-1])
                 else:
@@ -610,6 +617,7 @@ def process_link_download(chat_id, url, uid, msg_id):
     try:
         file_path, caption, shortcode, temp_dir = download_media_fast(url)
         if not file_path or not os.path.exists(file_path):
+            print(f"❌ file_path={file_path}, exists={os.path.exists(file_path) if file_path else False}", flush=True)
             bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
             return
         ext = os.path.splitext(file_path)[1].lower()
@@ -656,6 +664,7 @@ def process_audio_download(chat_id, url, shortcode, uid):
     try:
         file_path, caption, _, temp_dir = download_media_fast(url, audio_only=True)
         if not file_path or not os.path.exists(file_path):
+            print(f"❌ audio file_path={file_path}, exists={os.path.exists(file_path) if file_path else False}", flush=True)
             bot.send_message(chat_id, "❌ نتونستم آهنگ رو استخراج کنم.")
             return
         with open(file_path, 'rb') as a:
