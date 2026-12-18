@@ -20,7 +20,7 @@ USERS_FILE = "users.json"
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
 audio_urls = {}
-executor = ThreadPoolExecutor(max_workers=3)
+executor = ThreadPoolExecutor(max_workers=10)  # ۱۰ دانلود همزمان
 
 # ---------- اینستالودر با لاگین ----------
 L_context = None
@@ -477,7 +477,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (عکس + ویدیو + آهنگ) ----------
+# ---------- دانلود موشکی (سرعت فوق‌العاده + عکس/آهنگ) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -503,7 +503,8 @@ def download_media_fast(url, audio_only=False):
                 'preferredquality': '192',
             }],
             'socket_timeout': 15,
-            'retries': 3,
+            'retries': 5,
+            'concurrent_fragment_downloads': 32,
             'noplaylist': True,
             'nocheckcertificate': True,
             'geo_bypass': True,
@@ -522,8 +523,37 @@ def download_media_fast(url, audio_only=False):
                 return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
             return None, caption, shortcode, temp_dir
 
-    # ---------- اینستاگرام: اول Instaloader (عکس + ویدیو) ----------
+    # ---------- اینستاگرام: اول yt-dlp (سریع) ----------
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
+        ydl_opts = {
+            'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
+            'quiet': True,
+            'no_warnings': True,
+            'format': get_format_string(),
+            'socket_timeout': 15,
+            'retries': 3,
+            'fragment_retries': 3,
+            'concurrent_fragment_downloads': 32,
+            'noplaylist': True,
+            'nocheckcertificate': True,
+            'geo_bypass': True,
+            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
+        }
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                caption = info.get('description', '') or info.get('title', '')
+                filename = ydl.prepare_filename(info)
+                if not os.path.exists(filename):
+                    files = os.listdir(temp_dir)
+                    if files:
+                        filename = os.path.join(temp_dir, files[-1])
+                if os.path.exists(filename):
+                    return filename, caption, shortcode, temp_dir
+        except Exception as e:
+            print(f"yt-dlp insta error: {e}", flush=True)
+
+        # اگه yt-dlp جواب نداد (مثلاً عکس بود یا no video)، با Instaloader تلاش کن
         for attempt in range(2):
             try:
                 L = get_instaloader()
@@ -541,17 +571,18 @@ def download_media_fast(url, audio_only=False):
             except Exception as e:
                 print(f"Instaloader attempt {attempt+1} error: {e}", flush=True)
                 time.sleep(1)
+        return None, "", shortcode, temp_dir
 
-    # ---------- بقیه پلتفرم‌ها یا fallback ----------
+    # ---------- بقیه پلتفرم‌ها ----------
     ydl_opts = {
         'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
         'quiet': True,
         'no_warnings': True,
         'format': get_format_string(),
         'socket_timeout': 15,
-        'retries': 3,
-        'fragment_retries': 3,
-        'concurrent_fragment_downloads': 16,
+        'retries': 5,
+        'fragment_retries': 5,
+        'concurrent_fragment_downloads': 64,
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
@@ -571,22 +602,6 @@ def download_media_fast(url, audio_only=False):
             return filename, caption, shortcode, temp_dir
     except Exception as e:
         print(f"yt-dlp error: {e}", flush=True)
-        # اگه خطای "no video" بود، یه بار دیگه با Instaloader تلاش کن
-        if "no video" in str(e).lower() and shortcode:
-            try:
-                L = get_instaloader()
-                post = instaloader.Post.from_shortcode(L.context, shortcode)
-                L.download_post(post, target=temp_dir)
-                caption = post.caption or ""
-                files = [
-                    os.path.join(temp_dir, f) for f in os.listdir(temp_dir)
-                    if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))
-                ]
-                if files:
-                    files.sort(key=os.path.getmtime, reverse=True)
-                    return files[0], caption, shortcode, temp_dir
-            except Exception as e2:
-                print(f"Instaloader fallback error: {e2}", flush=True)
         return None, "", shortcode, temp_dir
 
 # ---------- پردازش صف ----------
