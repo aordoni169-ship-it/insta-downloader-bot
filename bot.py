@@ -4,6 +4,9 @@ import yt_dlp
 import instaloader
 import os, json, time, re
 from datetime import datetime, date
+from concurrent.futures import ThreadPoolExecutor
+import queue
+import threading
 
 # ================== تنظیمات ==================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -15,6 +18,11 @@ USERS_FILE = "users.json"
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
+
+# صف دانلود (حداکثر ۵ دانلود همزمان، بقیه تو صف می‌مونن)
+DOWNLOAD_QUEUE = queue.Queue()
+MAX_WORKERS = 5
+executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 
 # ---------- بارگذاری/ذخیره ----------
 def load_json(path, default):
@@ -37,6 +45,7 @@ config = load_json(CONFIG_FILE, {
     "ad_text": "🎯 تبلیغ شما اینجا!\n@YourAdChannel",
     "ad_enabled": True,
     "download_enabled": True,
+    "default_quality": "480",  # 360, 480, 720, 1080, best
     "welcome_text": """سلام رفیق خوش‌انرژی! 👋
 به اینستادانلودر خوش اومدی؛ دنیایی برای دانلود بی‌دغدغه! 🚀
 
@@ -50,8 +59,9 @@ config = load_json(CONFIG_FILE, {
     "help_text": """📖 راهنمای استفاده از ربات:
 1️⃣ لینک پست، ریلز، استوری یا آهنگ اینستاگرام رو برام بفرست.
 2️⃣ من فایل رو دانلود می‌کنم و به همراه کپشن/توضیحات برات می‌فرستم.
-3️⃣ برای استفاده از ربات باید عضو کانال‌ها/گروه‌های ما بشی.
-4️⃣ دستور /admin برای ورود به پنل مدیریت (فقط ادمین)."""
+3️⃣ زیر هر ویدیو دکمه «🎵 دانلود فایل صوتی/آهنگ» هست که با زدنش MP3 برات می‌فرسته!
+4️⃣ برای استفاده از ربات باید عضو کانال‌ها/گروه‌های ما بشی.
+5️⃣ دستور /admin برای ورود به پنل مدیریت (فقط ادمین)."""
 })
 
 stats = load_json(STATS_FILE, {
@@ -134,6 +144,11 @@ def get_join_keyboard():
     markup.add(InlineKeyboardButton("✅ جوین شدم / بررسی عضویت", callback_data="check_join"))
     return markup
 
+def get_audio_keyboard(url, shortcode):
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(InlineKeyboardButton("🎵 دانلود فایل صوتی/آهنگ", callback_data=f"audio|{shortcode}|{url}"))
+    return markup
+
 def admin_panel_keyboard():
     markup = InlineKeyboardMarkup(row_width=2)
     markup.add(
@@ -143,6 +158,7 @@ def admin_panel_keyboard():
         InlineKeyboardButton("🚫 مدیریت بن", callback_data="admin_ban"),
         InlineKeyboardButton("📢 پیام همگانی", callback_data="admin_broadcast"),
         InlineKeyboardButton("💬 تنظیم تبلیغ", callback_data="admin_ad"),
+        InlineKeyboardButton("🎚 تنظیم کیفیت", callback_data="admin_quality"),
         InlineKeyboardButton("⚙️ تنظیمات پویا", callback_data="admin_settings"),
         InlineKeyboardButton("📢 کانال‌های اجباری", callback_data="manage_channels")
     )
@@ -154,6 +170,15 @@ def settings_keyboard():
     markup.add(InlineKeyboardButton(f"🔢 محدودیت روزانه: {config['daily_limit']}", callback_data="set_limit"))
     markup.add(InlineKeyboardButton(f"📥 دانلود: {'✅ فعال' if config['download_enabled'] else '❌ غیرفعال'}", callback_data="toggle_download"))
     markup.add(InlineKeyboardButton(f"📢 تبلیغ: {'✅ فعال' if config['ad_enabled'] else '❌ غیرفعال'}", callback_data="toggle_ad"))
+    markup.add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel"))
+    return markup
+
+def quality_keyboard():
+    markup = InlineKeyboardMarkup(row_width=3)
+    for q in ["360", "480", "720", "1080", "best"]:
+        label = "بهترین" if q == "best" else f"{q}p"
+        mark = "✅ " if config.get("default_quality") == q else ""
+        markup.add(InlineKeyboardButton(f"{mark}{label}", callback_data=f"set_quality_{q}"))
     markup.add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel"))
     return markup
 
@@ -206,6 +231,23 @@ def callback_handler(call):
             bot.answer_callback_query(call.id, "❌ هنوز عضو نشدی!", show_alert=True)
         return
 
+    # --- دکمه دانلود آهنگ ---
+    if call.data.startswith("audio|"):
+        if is_banned(uid):
+            bot.answer_callback_query(call.id, "⛔️ مسدود هستید!", show_alert=True)
+            return
+        if not is_user_joined(uid):
+            bot.answer_callback_query(call.id, "⚠️ اول عضو کانال‌ها شوید!", show_alert=True)
+            return
+
+        parts = call.data.split("|", 2)
+        shortcode = parts[1]
+        url = parts[2]
+        bot.answer_callback_query(call.id, "🎵 در حال استخراج آهنگ...")
+        bot.send_message(call.message.chat.id, "🎵 در حال دانلود فایل صوتی، لطفاً صبر کن...")
+        executor.submit(process_audio_download, call.message.chat.id, url, shortcode, uid)
+        return
+
     if not is_admin(uid):
         bot.answer_callback_query(call.id, "⛔️ فقط ادمین!", show_alert=True)
         return
@@ -221,7 +263,7 @@ def callback_handler(call):
         return
 
     if call.data == "admin_stats":
-        text = f"📊 **آمار لحظه‌ای ربات**\n\n👥 کل کاربران: {stats['total_users']}\n👤 کاربران امروز: {len(stats['today_users'])}\n📥 کل دانلودها: {stats['total_downloads']}\n📥 دانلود امروز: {stats['today_downloads']}\n📶 پهنای باند مصرفی: {round(stats['bandwidth_mb'], 2)} MB\n⭐️ کاربران VIP: {len(config['vip_users'])}\n🚫 کاربران بن‌شده: {len(config['banned_users'])}\n🔢 محدودیت روزانه: {config['daily_limit']}\n\n🕒 تاریخ: {stats['today_date']}"
+        text = f"📊 **آمار لحظه‌ای ربات**\n\n👥 کل کاربران: {stats['total_users']}\n👤 کاربران امروز: {len(stats['today_users'])}\n📥 کل دانلودها: {stats['total_downloads']}\n📥 دانلود امروز: {stats['today_downloads']}\n📶 پهنای باند مصرفی: {round(stats['bandwidth_mb'], 2)} MB\n⭐️ کاربران VIP: {len(config['vip_users'])}\n🚫 کاربران بن‌شده: {len(config['banned_users'])}\n🔢 محدودیت روزانه: {config['daily_limit']}\n🎚 کیفیت: {config['default_quality']}\n\n🕒 تاریخ: {stats['today_date']}"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")), parse_mode="Markdown")
         bot.answer_callback_query(call.id)
         return
@@ -267,6 +309,19 @@ def callback_handler(call):
         user_states[uid] = "EDIT_AD"
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙 بازگشت", callback_data="admin_panel")))
         bot.answer_callback_query(call.id)
+        return
+
+    if call.data == "admin_quality":
+        bot.edit_message_text("🎚 **انتخاب کیفیت پیش‌فرض**\n\nهر کیفیتی که انتخاب کنی، همه دانلودهای بعدی با همون کیفیت انجام می‌شن:", call.message.chat.id, call.message.message_id, reply_markup=quality_keyboard(), parse_mode="Markdown")
+        bot.answer_callback_query(call.id)
+        return
+
+    if call.data.startswith("set_quality_"):
+        q = call.data.replace("set_quality_", "")
+        config["default_quality"] = q
+        save_all()
+        bot.edit_message_text(f"🎚 **انتخاب کیفیت پیش‌فرض**\n\n✅ کیفیت روی **{q}** تنظیم شد.", call.message.chat.id, call.message.message_id, reply_markup=quality_keyboard(), parse_mode="Markdown")
+        bot.answer_callback_query(call.id, f"کیفیت: {q}")
         return
 
     if call.data == "admin_settings":
@@ -403,12 +458,18 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ آنبن شد.")
 
-# ---------- دانلود موشکی (سرعت فوق‌العاده) ----------
-def download_media_fast(url):
+# ---------- دانلود موشکی (سرعت فوق‌العاده + کیفیت پویا) ----------
+def get_format_string():
+    q = config.get("default_quality", "480")
+    if q == "best":
+        return "best[ext=mp4]/best"
+    return f"best[ext=mp4][height<={q}]/worst[ext=mp4][height<={q}]/best[ext=mp4]"
+
+def download_media_fast(url, audio_only=False):
     os.makedirs('downloads', exist_ok=True)
     
     # اول برای اینستاگرام از Instaloader (سریع و مطمئن)
-    if "instagram.com" in url or "instagr.am" in url:
+    if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
         try:
             L = instaloader.Instaloader(
                 download_pictures=True,
@@ -425,44 +486,125 @@ def download_media_fast(url):
                 post = instaloader.Post.from_shortcode(L.context, shortcode)
                 L.download_post(post, target='downloads')
                 caption = post.caption or ""
-                # پیدا کردن سریع‌ترین فایل دانلود شده
                 files = sorted(
                     [os.path.join('downloads', f) for f in os.listdir('downloads')
                      if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))],
                     key=os.path.getmtime, reverse=True
                 )
                 if files:
-                    return files[0], caption
+                    return files[0], caption, shortcode
         except Exception as e:
             print(f"Instaloader error: {e}")
 
-    # یوتیوب/تیک‌تاک/بقیه با yt-dlp و سرعت موازی ۳۲ تکه
-    ydl_opts = {
-        'outtmpl': 'downloads/%(id)s.%(ext)s',
-        'quiet': True,
-        'no_warnings': True,
-        'format': 'worst[ext=mp4]/worst[ext=mp4][height<=360]/best[ext=mp4][height<=480]',
-        'socket_timeout': 10,
-        'retries': 1,
-        'fragment_retries': 1,
-        'concurrent_fragment_downloads': 32,  # ۳۲ تکه همزمان!
-        'noplaylist': True,
-        'nocheckcertificate': True,
-        'geo_bypass': True,
-        'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
-    }
+    # یوتیوب/تیک‌تاک/بقیه یا درخواست آهنگ با yt-dlp
+    if audio_only:
+        ydl_opts = {
+            'outtmpl': 'downloads/%(id)s_audio.%(ext)s',
+            'quiet': True,
+            'no_warnings': True,
+            'format': 'bestaudio/best',
+            'postprocessors': [{
+                'key': 'FFmpegExtractAudio',
+                'preferredcodec': 'mp3',
+                'preferredquality': '192',
+            }],
+            'socket_timeout': 15,
+            'retries': 1,
+            'noplaylist': True,
+            'nocheckcertificate': True,
+            'geo_bypass': True,
+            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
+        }
+    else:
+        ydl_opts = {
+            'outtmpl': 'downloads/%(id)s.%(ext)s',
+            'quiet': True,
+            'no_warnings': True,
+            'format': get_format_string(),
+            'socket_timeout': 10,
+            'retries': 1,
+            'fragment_retries': 1,
+            'concurrent_fragment_downloads': 32,  # ۳۲ تکه همزمان!
+            'noplaylist': True,
+            'nocheckcertificate': True,
+            'geo_bypass': True,
+            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
+        }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         caption = info.get('description', '') or info.get('title', '')
         filename = ydl.prepare_filename(info)
+        if audio_only:
+            base, _ = os.path.splitext(filename)
+            filename = base + '.mp3'
         if not os.path.exists(filename):
             files = os.listdir('downloads')
             if files:
                 filename = os.path.join('downloads', files[-1])
             else:
-                return None, caption
-        return filename, caption
+                return None, caption, None
+        return filename, caption, info.get('id', '')
 
+# ---------- پردازش صف‌ای ----------
+def process_link_download(chat_id, url, uid, msg_id):
+    try:
+        file_path, caption, shortcode = download_media_fast(url)
+        if not file_path or not os.path.exists(file_path):
+            bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
+            return
+
+        ext = os.path.splitext(file_path)[1].lower()
+        if not caption:
+            caption = "📥 دانلود شده توسط ربات"
+
+        size_mb = os.path.getsize(file_path) / (1024 * 1024)
+        stats["bandwidth_mb"] = stats.get("bandwidth_mb", 0) + size_mb
+        stats["total_downloads"] += 1
+        stats["today_downloads"] += 1
+        save_json(STATS_FILE, stats)
+
+        markup = get_audio_keyboard(url, shortcode) if shortcode else None
+
+        if ext in ['.mp4', '.mov', '.mkv', '.webm']:
+            with open(file_path, 'rb') as v:
+                bot.send_video(chat_id, v, caption=caption, supports_streaming=True, timeout=180, reply_markup=markup)
+        elif ext in ['.jpg', '.jpeg', '.png', '.webp']:
+            with open(file_path, 'rb') as p:
+                bot.send_photo(chat_id, p, caption=caption, timeout=180, reply_markup=markup)
+        elif ext in ['.mp3', '.m4a', '.wav', '.ogg']:
+            with open(file_path, 'rb') as a:
+                bot.send_audio(chat_id, a, caption=caption, timeout=180)
+        else:
+            with open(file_path, 'rb') as d:
+                bot.send_document(chat_id, d, caption=caption, timeout=180)
+
+        if config.get("ad_enabled") and not is_vip(uid) and not is_admin(uid):
+            try:
+                bot.send_message(chat_id, "📢 " + config["ad_text"])
+            except: pass
+
+        if not is_admin(uid) and not is_vip(uid):
+            inc_daily_count(uid)
+
+        bot.delete_message(chat_id, msg_id)
+
+    except Exception as e:
+        print(f"Download error: {e}")
+        bot.edit_message_text("❌ خطا در دانلود! لطفاً دوباره تلاش کن.", chat_id, msg_id)
+
+def process_audio_download(chat_id, url, shortcode, uid):
+    try:
+        file_path, caption, _ = download_media_fast(url, audio_only=True)
+        if not file_path or not os.path.exists(file_path):
+            bot.send_message(chat_id, "❌ نتونستم آهنگ رو استخراج کنم.")
+            return
+        with open(file_path, 'rb') as a:
+            bot.send_audio(chat_id, a, caption=caption or "🎵 فایل صوتی", timeout=180)
+    except Exception as e:
+        print(f"Audio error: {e}")
+        bot.send_message(chat_id, "❌ خطا در استخراج آهنگ.")
+
+# ---------- هندل لینک ----------
 URL_PATTERN = re.compile(r'(https?://)?(www\.)?(instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|snapchat\.com|pinterest\.com|x\.com|twitter\.com|threads\.net)/\S+', re.IGNORECASE)
 
 @bot.message_handler(func=lambda m: m.text and URL_PATTERN.search(m.text))
@@ -486,50 +628,11 @@ def handle_link(message):
             return
 
     url = URL_PATTERN.search(message.text).group(0)
-    msg = bot.reply_to(message, "⏳ در حال پردازش...")
+    queue_size = DOWNLOAD_QUEUE.qsize()
+    msg = bot.reply_to(message, f"⏳ در حال پردازش... (صف: {queue_size})")
 
-    try:
-        file_path, caption = download_media_fast(url)
-        if not file_path or not os.path.exists(file_path):
-            bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", message.chat.id, msg.message_id)
-            return
-
-        ext = os.path.splitext(file_path)[1].lower()
-        if not caption:
-            caption = "📥 دانلود شده توسط ربات"
-
-        size_mb = os.path.getsize(file_path) / (1024 * 1024)
-        stats["bandwidth_mb"] = stats.get("bandwidth_mb", 0) + size_mb
-        stats["total_downloads"] += 1
-        stats["today_downloads"] += 1
-        save_json(STATS_FILE, stats)
-
-        if ext in ['.mp4', '.mov', '.mkv', '.webm']:
-            with open(file_path, 'rb') as v:
-                bot.send_video(message.chat.id, v, caption=caption, supports_streaming=True, timeout=180)
-        elif ext in ['.jpg', '.jpeg', '.png', '.webp']:
-            with open(file_path, 'rb') as p:
-                bot.send_photo(message.chat.id, p, caption=caption, timeout=180)
-        elif ext in ['.mp3', '.m4a', '.wav', '.ogg']:
-            with open(file_path, 'rb') as a:
-                bot.send_audio(message.chat.id, a, caption=caption, timeout=180)
-        else:
-            with open(file_path, 'rb') as d:
-                bot.send_document(message.chat.id, d, caption=caption, timeout=180)
-
-        if config.get("ad_enabled") and not is_vip(uid) and not is_admin(uid):
-            try:
-                bot.send_message(message.chat.id, "📢 " + config["ad_text"])
-            except: pass
-
-        if not is_admin(uid) and not is_vip(uid):
-            inc_daily_count(uid)
-
-        bot.delete_message(message.chat.id, msg.message_id)
-
-    except Exception as e:
-        print(f"Download error: {e}")
-        bot.edit_message_text("❌ خطا در دانلود! لطفاً دوباره تلاش کن.", message.chat.id, msg.message_id)
+    # اضافه کردن به صف و اجرا تو ThreadPool
+    executor.submit(process_link_download, message.chat.id, url, uid, msg.message_id)
 
 # ---------- اجرا ----------
 if __name__ == "__main__":
