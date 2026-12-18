@@ -1,6 +1,9 @@
 name: Run Bot
 
 on:
+  schedule:
+    # هر ۵ ساعت و ۵۰ دقیقه یک بار اجرا میشه تا قبل از قطع شدن ۶ ساعته، اجرای بعدی شروع بشه
+    - cron: '50 */5 * * *'
   issues:
     types: [opened]
   workflow_dispatch:
@@ -18,4 +21,3 @@ jobs:
       - run: python bot.py
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          
