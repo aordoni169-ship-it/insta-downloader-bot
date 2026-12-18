@@ -2,7 +2,7 @@ import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import yt_dlp
 import instaloader
-import os, json, time, re
+import os, json, time, re, uuid, shutil
 from datetime import datetime, date
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,8 +19,8 @@ USERS_FILE = "users.json"
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
-audio_urls = {}  # {shortcode: url} برای جلوگیری از خطای BUTTON_DATA_INVALID
-executor = ThreadPoolExecutor(max_workers=5)
+audio_urls = {}
+executor = ThreadPoolExecutor(max_workers=3)
 
 # ---------- اینستالودر با لاگین ----------
 L_context = None
@@ -38,13 +38,12 @@ def get_instaloader():
         if IG_USERNAME and IG_PASSWORD:
             try:
                 L.login(IG_USERNAME, IG_PASSWORD)
-                print("✅ Instaloader logged in successfully")
+                print("✅ Instaloader logged in successfully", flush=True)
             except Exception as e:
-                print(f"❌ Instaloader login error: {e}")
+                print(f"❌ Instaloader login error: {e}", flush=True)
         L_context = L
     return L_context
 
-# ---------- بارگذاری/ذخیره ----------
 def load_json(path, default):
     if not os.path.exists(path):
         with open(path, 'w', encoding='utf-8') as f:
@@ -106,7 +105,6 @@ def save_all():
     save_json(STATS_FILE, stats)
     save_json(USERS_FILE, users)
 
-# ---------- بررسی وضعیت کاربر ----------
 def is_admin(uid): return uid == ADMIN_ID
 def is_vip(uid): return str(uid) in [str(x) for x in config.get("vip_users", [])]
 def is_banned(uid): return str(uid) in [str(x) for x in config.get("banned_users", [])]
@@ -120,7 +118,7 @@ def is_user_joined(uid):
             if member.status not in ['member', 'administrator', 'creator']:
                 return False
         except Exception as e:
-            print(f"Error checking {ch}: {e}")
+            print(f"Error checking {ch}: {e}", flush=True)
             return False
     return True
 
@@ -155,7 +153,7 @@ def register_user(user):
     if user.id not in stats["today_users"]:
         stats["today_users"].append(user.id)
 
-# ---------- کیبوردهای رنگی ----------
+# ---------- کیبوردها ----------
 def get_join_keyboard():
     markup = InlineKeyboardMarkup(row_width=1)
     for ch in config["required_channels"]:
@@ -164,7 +162,7 @@ def get_join_keyboard():
     return markup
 
 def get_audio_keyboard(url, shortcode):
-    audio_urls[shortcode] = url  # ذخیره URL تو دیکشنری
+    audio_urls[shortcode] = url
     markup = InlineKeyboardMarkup(row_width=1)
     markup.add(InlineKeyboardButton("🟣 🎵 دانلود فایل صوتی/آهنگ", callback_data=f"audio|{shortcode}"))
     return markup
@@ -479,7 +477,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (با Retry هوشمند) ----------
+# ---------- دانلود موشکی (پوشه جدا برای هر لینک) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -487,75 +485,95 @@ def get_format_string():
     return f"best[ext=mp4][height<={q}]/worst[ext=mp4][height<={q}]/best[ext=mp4]"
 
 def download_media_fast(url, audio_only=False):
-    os.makedirs('downloads', exist_ok=True)
+    temp_dir = f"downloads/{uuid.uuid4().hex}"
+    os.makedirs(temp_dir, exist_ok=True)
     match = re.search(r'(?:p|reel|tv)/([A-Za-z0-9_-]+)', url)
     shortcode = match.group(1) if match else ""
 
-    # اول برای اینستاگرام از Instaloader با ۳ بار تلاش مجدد
+    # برای آهنگ، مستقیم از yt-dlp استفاده می‌کنیم (چون FFmpeg داره)
+    if audio_only:
+        ydl_opts = {
+            'outtmpl': os.path.join(temp_dir, '%(id)s_audio.%(ext)s'),
+            'quiet': True,
+            'no_warnings': True,
+            'format': 'bestaudio/best',
+            'postprocessors': [{
+                'key': 'FFmpegExtractAudio',
+                'preferredcodec': 'mp3',
+                'preferredquality': '192',
+            }],
+            'socket_timeout': 15,
+            'retries': 3,
+            'noplaylist': True,
+            'nocheckcertificate': True,
+            'geo_bypass': True,
+            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            caption = info.get('description', '') or info.get('title', '')
+            filename = ydl.prepare_filename(info)
+            base, _ = os.path.splitext(filename)
+            mp3_file = base + '.mp3'
+            if os.path.exists(mp3_file):
+                return mp3_file, caption, shortcode, temp_dir
+            files = os.listdir(temp_dir)
+            if files:
+                return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
+            return None, caption, shortcode, temp_dir
+
+    # برای ویدیو/عکس: اول Instaloader
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 L = get_instaloader()
                 if shortcode:
                     post = instaloader.Post.from_shortcode(L.context, shortcode)
-                    L.download_post(post, target='downloads')
+                    L.download_post(post, target=temp_dir)
                     caption = post.caption or ""
-                    files = sorted(
-                        [os.path.join('downloads', f) for f in os.listdir('downloads')
-                         if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))],
-                        key=os.path.getmtime, reverse=True
-                    )
+                    files = [
+                        os.path.join(temp_dir, f) for f in os.listdir(temp_dir)
+                        if f.endswith(('.mp4', '.jpg', '.jpeg', '.webp'))
+                    ]
                     if files:
-                        return files[0], caption, shortcode
+                        files.sort(key=os.path.getmtime, reverse=True)
+                        return files[0], caption, shortcode, temp_dir
             except Exception as e:
-                print(f"Instaloader attempt {attempt+1} error: {e}")
-                time.sleep(2)
+                print(f"Instaloader attempt {attempt+1} error: {e}", flush=True)
+                time.sleep(1)
 
-    # yt-dlp با تلاش مجدد قوی و تکه‌های کمتر برای پایداری
+    # yt-dlp برای همه
     ydl_opts = {
-        'outtmpl': 'downloads/%(id)s.%(ext)s',
+        'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
         'quiet': True,
         'no_warnings': True,
-        'socket_timeout': 20,
-        'retries': 5,
-        'fragment_retries': 5,
-        'retry_sleep_functions': {'http': lambda n: 2 ** n},
-        'concurrent_fragment_downloads': 8,
+        'format': get_format_string(),
+        'socket_timeout': 15,
+        'retries': 3,
+        'fragment_retries': 3,
+        'concurrent_fragment_downloads': 16,
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
         'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
     }
-    if audio_only:
-        ydl_opts['format'] = 'bestaudio/best'
-        ydl_opts['postprocessors'] = [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '192',
-        }]
-        ydl_opts['outtmpl'] = 'downloads/%(id)s_audio.%(ext)s'
-    else:
-        ydl_opts['format'] = get_format_string()
-
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         caption = info.get('description', '') or info.get('title', '')
         filename = ydl.prepare_filename(info)
-        if audio_only:
-            base, _ = os.path.splitext(filename)
-            filename = base + '.mp3'
         if not os.path.exists(filename):
-            files = os.listdir('downloads')
+            files = os.listdir(temp_dir)
             if files:
-                filename = os.path.join('downloads', files[-1])
+                filename = os.path.join(temp_dir, files[-1])
             else:
-                return None, caption, shortcode
-        return filename, caption, shortcode
+                return None, caption, shortcode, temp_dir
+        return filename, caption, shortcode, temp_dir
 
 # ---------- پردازش صف ----------
 def process_link_download(chat_id, url, uid, msg_id):
+    temp_dir = None
     try:
-        file_path, caption, shortcode = download_media_fast(url)
+        file_path, caption, shortcode, temp_dir = download_media_fast(url)
         if not file_path or not os.path.exists(file_path):
             bot.edit_message_text("❌ فایل پیدا نشد یا لینک نامعتبره.", chat_id, msg_id)
             return
@@ -594,18 +612,25 @@ def process_link_download(chat_id, url, uid, msg_id):
         bot.delete_message(chat_id, msg_id)
     except Exception as e:
         bot.edit_message_text(f"❌ خطا در دانلود!\n`{str(e)[:200]}`", chat_id, msg_id, parse_mode="Markdown")
+    finally:
+        if temp_dir and os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 def process_audio_download(chat_id, url, shortcode, uid):
+    temp_dir = None
     try:
-        file_path, caption, _ = download_media_fast(url, audio_only=True)
+        file_path, caption, _, temp_dir = download_media_fast(url, audio_only=True)
         if not file_path or not os.path.exists(file_path):
             bot.send_message(chat_id, "❌ نتونستم آهنگ رو استخراج کنم.")
             return
         with open(file_path, 'rb') as a:
             bot.send_audio(chat_id, a, caption=caption or "🎵 فایل صوتی", timeout=180)
     except Exception as e:
-        print(f"Audio error: {e}")
+        print(f"Audio error: {e}", flush=True)
         bot.send_message(chat_id, "❌ خطا در استخراج آهنگ.")
+    finally:
+        if temp_dir and os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 # ---------- هندل لینک ----------
 URL_PATTERN = re.compile(r'(https?://)?(www\.)?(instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|snapchat\.com|pinterest\.com|x\.com|twitter\.com|threads\.net)/\S+', re.IGNORECASE)
@@ -631,10 +656,10 @@ def handle_link(message):
 
 # ---------- اجرا ----------
 if __name__ == "__main__":
-    print("🚀 ربات با موفقیت روشن شد...")
+    print("🚀 ربات با موفقیت روشن شد...", flush=True)
     while True:
         try:
             bot.polling(none_stop=True, timeout=60, long_polling_timeout=60)
         except Exception as e:
-            print(f"⚠️ قطع شد، راه‌اندازی مجدد... خطا: {e}")
+            print(f"⚠️ قطع شد، راه‌اندازی مجدد... خطا: {e}", flush=True)
             time.sleep(5)
