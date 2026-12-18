@@ -19,6 +19,7 @@ USERS_FILE = "users.json"
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
+audio_urls = {}  # {shortcode: url} برای جلوگیری از خطای BUTTON_DATA_INVALID
 executor = ThreadPoolExecutor(max_workers=5)
 
 # ---------- اینستالودر با لاگین ----------
@@ -163,8 +164,9 @@ def get_join_keyboard():
     return markup
 
 def get_audio_keyboard(url, shortcode):
+    audio_urls[shortcode] = url  # ذخیره URL تو دیکشنری
     markup = InlineKeyboardMarkup(row_width=1)
-    markup.add(InlineKeyboardButton("🟣 🎵 دانلود فایل صوتی/آهنگ", callback_data=f"audio|{shortcode}|{url}"))
+    markup.add(InlineKeyboardButton("🟣 🎵 دانلود فایل صوتی/آهنگ", callback_data=f"audio|{shortcode}"))
     return markup
 
 def admin_panel_keyboard():
@@ -257,8 +259,11 @@ def callback_handler(call):
         if not is_user_joined(uid):
             bot.answer_callback_query(call.id, "⚠️ اول عضو کانال‌ها شوید!", show_alert=True)
             return
-        parts = call.data.split("|", 2)
-        shortcode, url = parts[1], parts[2]
+        shortcode = call.data.split("|")[1]
+        url = audio_urls.get(shortcode)
+        if not url:
+            bot.answer_callback_query(call.id, "❌ لینک پیدا نشد، دوباره تلاش کن.", show_alert=True)
+            return
         bot.answer_callback_query(call.id, "🎵 در حال استخراج آهنگ...")
         bot.send_message(call.message.chat.id, "🎵 در حال دانلود فایل صوتی...")
         executor.submit(process_audio_download, call.message.chat.id, url, shortcode, uid)
