@@ -10,8 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 # ================== تنظیمات ==================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = 6781919269
-IG_USERNAME = os.environ.get("IG_USERNAME", "")
-IG_PASSWORD = os.environ.get("IG_PASSWORD", "")
 
 CONFIG_FILE = "config.json"
 STATS_FILE = "stats.json"
@@ -21,9 +19,9 @@ USERS_FILE = "users.json"
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
 user_states = {}
 audio_urls = {}
-executor = ThreadPoolExecutor(max_workers=10)
+executor = ThreadPoolExecutor(max_workers=15)
 
-# ---------- اینستالودر با لاگین ----------
+# ---------- اینستالودر با کوکی ----------
 L_context = None
 def get_instaloader():
     global L_context
@@ -36,12 +34,19 @@ def get_instaloader():
             compress_json=False,
             post_metadata_txt_pattern=''
         )
-        if IG_USERNAME and IG_PASSWORD:
+        # استفاده از کوکی به جای لاگین با پسورد
+        if os.path.exists('cookies.txt'):
             try:
-                L.login(IG_USERNAME, IG_PASSWORD)
-                print("✅ Instaloader logged in successfully", flush=True)
+                with open('cookies.txt', 'r') as f:
+                    cookie_text = f.read().strip()
+                if 'sessionid=' in cookie_text:
+                    sessionid = cookie_text.split('sessionid=')[1].split(';')[0].strip()
+                    L.context._session.cookies.set('sessionid', sessionid, domain='.instagram.com')
+                    print("✅ Instaloader loaded from cookies", flush=True)
+                else:
+                    print("⚠️ sessionid not found in cookies.txt", flush=True)
             except Exception as e:
-                print(f"❌ Instaloader login error: {e}", flush=True)
+                print(f"❌ Cookie load error: {e}", flush=True)
         L_context = L
     return L_context
 
@@ -478,7 +483,7 @@ def unban_user(message):
         save_all()
         bot.reply_to(message, f"✅ کاربر آنبن شد.")
 
-# ---------- دانلود موشکی (سرعت فوق‌العاده + عکس/آهنگ) ----------
+# ---------- دانلود موشکی (سرعت فوق‌العاده + کوکی) ----------
 def get_format_string():
     q = config.get("default_quality", "480")
     if q == "best":
@@ -505,10 +510,11 @@ def download_media_fast(url, audio_only=False):
             }],
             'socket_timeout': 15,
             'retries': 5,
-            'concurrent_fragment_downloads': 32,
+            'concurrent_fragment_downloads': 64,
             'noplaylist': True,
             'nocheckcertificate': True,
             'geo_bypass': True,
+            'cookiefile': 'cookies.txt',
             'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -524,7 +530,7 @@ def download_media_fast(url, audio_only=False):
                 return os.path.join(temp_dir, files[-1]), caption, shortcode, temp_dir
             return None, caption, shortcode, temp_dir
 
-    # ---------- اینستاگرام: اول Instaloader (عکس + ویدیو) ----------
+    # ---------- اینستاگرام: اول Instaloader با کوکی ----------
     if ("instagram.com" in url or "instagr.am" in url) and not audio_only:
         for attempt in range(3):
             try:
@@ -544,7 +550,7 @@ def download_media_fast(url, audio_only=False):
                 print(f"Instaloader attempt {attempt+1} error: {e}", flush=True)
                 time.sleep(2)
 
-    # ---------- yt-dlp برای بقیه یا fallback ----------
+    # ---------- yt-dlp با کوکی ----------
     ydl_opts = {
         'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
         'quiet': True,
@@ -553,10 +559,11 @@ def download_media_fast(url, audio_only=False):
         'socket_timeout': 15,
         'retries': 5,
         'fragment_retries': 5,
-        'concurrent_fragment_downloads': 32,
+        'concurrent_fragment_downloads': 64,
         'noplaylist': True,
         'nocheckcertificate': True,
         'geo_bypass': True,
+        'cookiefile': 'cookies.txt',
         'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'}
     }
     try:
